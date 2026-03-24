@@ -15,8 +15,8 @@ task_dir = os.path.join(job_dir, f"task_{task_id}")
 os.makedirs(task_dir, exist_ok=True)
 print(f"Output directory created: {task_dir}")
 
-datapath = "heston_market_data.csv"
-surfacepath = "heston_iv_surface.csv"
+datapath = "log_return_2000_2023.csv"
+surfacepath = "iv_flatten_2000_2023.csv"
 
 # Use the helper function `SPXData` to load raw data and implied vol surfaces
 # SPXData function is MODIFIED
@@ -46,10 +46,10 @@ log_iv_inc_t = log_iv_t - log_iv_tm1
 # ---------------------------------------------------------------------------
 # Training hyperparameters
 
-tr = 0.95         # proportion of data used for training
+tr = 0.90         # proportion of data used for training
 noise_dim = 32    # dimension of latent noise vector
 hidden_dim = 16   # width of generator/discriminator hidden layers
-n_epochs = 10000  # number of epochs for the main training loop
+n_epochs = 10  # number of epochs for the main training loop
 n_grad = 25       # number of gradient-matching iterations
 
 device = "cpu"
@@ -229,8 +229,8 @@ def arbitrage_penalty_batch(prices_batch, P_T, P_K, PB_K):
 surf_data = pd.read_csv('heston_iv_surface.csv', header=None)
 surf_data = surf_data.tail(n_test)  # keep last 890 rows for alignment
 
-m_grid = np.array([0.7, 0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.2, 1.3])
-ttm_grid = np.array([1/12, 1/6, 1/4, 1/3, 1/2, 3/4, 1.0, 1.5, 2])
+m_grid = np.linspace(0.6, 1.4, 9)
+ttm_grid = np.array([1 / 252, 1 / 52, 2 / 52, 1 / 12, 1 / 6, 1 / 4, 1 / 2, 3 / 4, 1])
 r = 0
 P_T, P_K, PB_K = penalty_mutau(m_grid, ttm_grid)
 

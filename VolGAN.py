@@ -415,8 +415,8 @@ def SPXData(datapath, surfacespath):
     prices = np.array(price_data['close'])
     prices_prev = np.array(price_data['prev_close'])
     
-    tau = np.array([1/12, 1/6, 1/4, 1/3, 1/2, 3/4, 1.0, 1.5, 2])
-    m = np.array([0.7, 0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.2, 1.3])
+    tau = np.array([1 / 252, 1 / 52, 2 / 52, 1 / 12, 1 / 6, 1 / 4, 1 / 2, 3 / 4, 1])
+    m = np.linspace(0.6, 1.4, 9)
     taus, ms = np.meshgrid(tau,m)
     dates_dt = pd.to_datetime(np.array(price_data['date']))
 
@@ -600,7 +600,7 @@ def DataTrainValTest(datapath,surfacepath, tr, vl, device = 'cpu'):
     condition_test = condition_tensor[int((tr + vl) * n):, :]
     return true_train, true_val, true_test, condition_train, condition_val, condition_test,  m_in,sigma_in, m_out, sigma_out, dates_t,  m, tau, ms, taus
 
-def DataTrainTest(datapath, surfacepath, tr, truncate_start=7000, device='cpu'):
+def DataTrainTest(datapath, surfacepath, tr, truncate_start=0, device='cpu'):
     """
     function to split the data into train, test
     tr: proportion of data used for training (e.g., 0.8 for 80% training)
