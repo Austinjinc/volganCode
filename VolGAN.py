@@ -511,67 +511,102 @@ class Discriminator(nn.Module):
         out = self.sigmoid(out)
         return out
     
-def DataPreprocesssing(datapath, surfacepath):
+def DataPreprocesssing(datapath, surfacepath, span_short=10, span_long=60):
     """
     function for preparing the data for VolGAN
     later to be split into train, val, test
     """
     surfaces_transform, prices, prices_prev, log_rtn, m, tau, ms, taus, dates_dt = SPXData(datapath,surfacepath)
-    #realised volatility at time t-1
-    realised_vol_tm1 = np.zeros(len(log_rtn)-22)
-    for i in range(len(realised_vol_tm1)):
-        realised_vol_tm1[i] = np.sqrt(252 / 21) * np.sqrt(np.sum(log_rtn[i:(i+21)]**2))
-    #shift the time
+    
+    # ---------------------------------------------------------
+    # 1. Calculate EWMA features over the entire series first
+    # ---------------------------------------------------------
+    log_rtn_series = pd.Series(log_rtn)
+    log_rtn_sq_series = pd.Series(log_rtn**2)
+    
+    ewma_rtn_short = log_rtn_series.ewm(span=span_short, adjust=False).mean().values
+    ewma_rtn_long = log_rtn_series.ewm(span=span_long, adjust=False).mean().values
+    
+    ewma_sq_rtn_short = log_rtn_sq_series.ewm(span=span_short, adjust=False).mean().values
+    ewma_sq_rtn_long = log_rtn_sq_series.ewm(span=span_long, adjust=False).mean().values
+
+    # ---------------------------------------------------------
+    # 2. Shift the time and slice (t and t-1)
+    # ---------------------------------------------------------
     dates_t = dates_dt[22:]
-    #log-return at t, t-1, t-2
     log_rtn_t = log_rtn[22:]
-    log_rtn_tm1 = np.sqrt(252) * log_rtn[21:-1]
-    log_rtn_tm2 = np.sqrt(252) * log_rtn[20:-2]
-    #log implied vol at t and t-1
+    
+    # Slice the EWMA features to match t-1 (indices 21 to -1)
+    # Annualize returns by sqrt(252) and squared returns (variance) by 252
+    ewma_rtn_short_tm1 = np.sqrt(252) * ewma_rtn_short[21:-1]
+    ewma_rtn_long_tm1 = np.sqrt(252) * ewma_rtn_long[21:-1]
+    
+    ewma_sq_rtn_short_tm1 = 252 * ewma_sq_rtn_short[21:-1]
+    ewma_sq_rtn_long_tm1 = 252 * ewma_sq_rtn_long[21:-1]
+
+    # log implied vol at t and t-1
     log_iv_t = np.log(surfaces_transform[22:])
     log_iv_tm1 = np.log(surfaces_transform[21:-1])
-    #we want to simulate the increment at time t (t - t-1)
+    
+    # we want to simulate the increment at time t (t - t-1)
     log_iv_inc_t = log_iv_t - log_iv_tm1
     
-    #calculate normalisation parameters in case it is needed
+    # ---------------------------------------------------------
+    # 3. Calculate normalisation parameters
+    # ---------------------------------------------------------
+    # EWMA conditions
+    m_ewma_rs = np.mean(ewma_rtn_short_tm1[0:100])
+    m_ewma_rl = np.mean(ewma_rtn_long_tm1[0:100])
+    m_ewma_sq_rs = np.mean(ewma_sq_rtn_short_tm1[0:100])
+    m_ewma_sq_rl = np.mean(ewma_sq_rtn_long_tm1[0:100])
     
-    #log-returns of the underlying
+    sigma_ewma_rs = np.std(ewma_rtn_short_tm1[0:100])
+    sigma_ewma_rl = np.std(ewma_rtn_long_tm1[0:100])
+    sigma_ewma_sq_rs = np.std(ewma_sq_rtn_short_tm1[0:100])
+    sigma_ewma_sq_rl = np.std(ewma_sq_rtn_long_tm1[0:100])
+    
+    # log-returns of the underlying (for generator output)
     m_ret = np.mean(log_rtn_t[0:100])
     sigma_ret = np.std(log_rtn[0:100])
     
-    #realised vol
-    m_rv = np.mean(realised_vol_tm1[0:100])
-    sigma_rv = np.std(realised_vol_tm1[0:100])
+    # log implied vol
+    m_liv = np.mean(log_iv_t[0:100,:], axis=0)
+    sigma_liv = np.std(log_iv_t[0:100,:], axis=0) # Corrected from np.mean
     
-    #log implied vol
-    m_liv = np.mean(log_iv_t[0:100,:],axis = 0)
-    sigma_liv = np.mean(log_iv_t[0:100,:],axis = 0)
+    # log implied vol increment
+    m_liv_inc = np.mean(log_iv_inc_t[0:100,:], axis=0)
+    sigma_liv_inc = np.std(log_iv_inc_t[0:100,:], axis=0) # Corrected from np.mean
     
-    #log implied vol increment
-    m_liv_inc = np.mean(log_iv_inc_t[0:100,:],axis = 0)
-    sigma_liv_inc = np.mean(log_iv_inc_t[0:100,:],axis = 0)
+    # Update normalizations to map to the new 4 EWMA inputs
+    m_in = np.concatenate(([m_ewma_rs, m_ewma_rl, m_ewma_sq_rs, m_ewma_sq_rl], m_liv))
+    sigma_in = np.concatenate(([sigma_ewma_rs, sigma_ewma_rl, sigma_ewma_sq_rs, sigma_ewma_sq_rl], sigma_liv))
     
-    m_in = np.concatenate(([m_ret],[m_ret],[m_rv],m_liv))
-    sigma_in = np.concatenate(([sigma_ret],[sigma_ret],[sigma_rv],sigma_liv))
+    # the output of the generator is the return of SPX and ret of log-iv
+    m_out = np.concatenate(([m_ret], m_liv_inc))
+    sigma_out = np.concatenate(([sigma_ret], sigma_liv_inc))
     
-    #the output of the generator is the return of SPX and ret of log-iv
-    m_out = np.concatenate(([m_ret],m_liv_inc))
-    sigma_out = np.concatenate(([sigma_ret],sigma_liv_inc))
-    
-    #condition for generator and discriminator
-    print("log_rtn_tm1 shape:", log_rtn_tm1.shape)
+    # ---------------------------------------------------------
+    # 4. Condition for generator and discriminator
+    # ---------------------------------------------------------
+    print("EWMA features shape:", ewma_rtn_short_tm1.shape)
     print("log_iv_tm1 shape:", log_iv_tm1.shape)
     print("file paths/datapath:", datapath)
     print("file exists:", os.path.exists(datapath))
 
-    condition = np.concatenate((np.expand_dims(log_rtn_tm1,axis=1),np.expand_dims(log_rtn_tm2,axis=1),np.expand_dims(realised_vol_tm1,axis=1),log_iv_tm1),axis=1)
-    #true: what we are trying to predict, increments at time t
+    # Construct the condition using the new EWMA features
+    condition = np.concatenate((
+        np.expand_dims(ewma_rtn_short_tm1, axis=1),
+        np.expand_dims(ewma_rtn_long_tm1, axis=1),
+        np.expand_dims(ewma_sq_rtn_short_tm1, axis=1),
+        np.expand_dims(ewma_sq_rtn_long_tm1, axis=1),
+        log_iv_tm1
+    ), axis=1)
+    
+    # true: what we are trying to predict, increments at time t
     log_rtn_t_ann = np.sqrt(252) * log_rtn_t
-    true = np.concatenate((np.expand_dims(log_rtn_t_ann,axis=1),log_iv_inc_t),axis=1)
+    true = np.concatenate((np.expand_dims(log_rtn_t_ann, axis=1), log_iv_inc_t), axis=1)
     
-    
-    
-    return true, condition, m_in,sigma_in, m_out, sigma_out, dates_t,  m, tau, ms, taus
+    return true, condition, m_in, sigma_in, m_out, sigma_out, dates_t, m, tau, ms, taus
 
 def DataTrainValTest(datapath,surfacepath, tr, vl, device = 'cpu'):
     """
@@ -692,7 +727,7 @@ def GradientMatching(gen,gen_opt,disc,disc_opt,criterion,condition_train,true_tr
             if i==(n_batches-1):
                 curr_batch_size = n_train-i*batch_size
             condition = condition_train[(i*batch_size):(i*batch_size+curr_batch_size),:]
-            surface_past = condition_train[(i*batch_size):(i*batch_size+curr_batch_size),3:]
+            surface_past = condition_train[(i*batch_size):(i*batch_size+curr_batch_size),4:]
             real = true_train[(i*batch_size):(i*batch_size+curr_batch_size),:]
 
             real_and_cond = torch.cat((condition,real),dim=-1)
@@ -833,7 +868,7 @@ def GradientMatchingPlot(gen,gen_opt,disc,disc_opt,criterion,condition_train,tru
             if i==(n_batches-1):
                 curr_batch_size = n_train-i*batch_size
             condition = condition_train[(i*batch_size):(i*batch_size+curr_batch_size),:]
-            surface_past = condition_train[(i*batch_size):(i*batch_size+curr_batch_size),3:]
+            surface_past = condition_train[(i*batch_size):(i*batch_size+curr_batch_size),4:]
             real = true_train[(i*batch_size):(i*batch_size+curr_batch_size),:]
 
             real_and_cond = torch.cat((condition,real),dim=-1)
@@ -999,7 +1034,7 @@ def TrainLoopNoVal(alpha,beta,gen,gen_opt,disc,disc_opt,criterion,condition_trai
             if i==(n_batches-1):
                 curr_batch_size = n_train-i*batch_size
             condition = condition_train[(i*batch_size):(i*batch_size+curr_batch_size),:]
-            surface_past = condition_train[(i*batch_size):(i*batch_size+curr_batch_size),3:]
+            surface_past = condition_train[(i*batch_size):(i*batch_size+curr_batch_size),4:]
             real = true_train[(i*batch_size):(i*batch_size+curr_batch_size),:]
 
             real_and_cond = torch.cat((condition,real),dim=-1)

@@ -126,7 +126,7 @@ with torch.no_grad():
         # Generate log-return and surface increment conditioned on past data
         fake = gen(noise, condition_test)
         # Previous day's surface
-        surface_past_test = condition_test[:, 3:]
+        surface_past_test = condition_test[:, 4:]
         # Generated surface in original scale
         fake_surface = torch.exp(fake[:, 1:] + surface_past_test)
         # Store generated surfaces and returns
