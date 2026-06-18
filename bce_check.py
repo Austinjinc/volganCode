@@ -226,7 +226,7 @@ def arbitrage_penalty_batch(prices_batch, P_T, P_K, PB_K):
 
     return total_penalty
 # -------- SETUP AND FILE LOAD ----------
-surf_data = pd.read_csv('heston_iv_surface.csv', header=None)
+surf_data = pd.read_csv('iv_flatten_2000_2023.csv', header=None)
 surf_data = surf_data.tail(n_test)  # keep last 890 rows for alignment
 
 m_grid = np.linspace(0.6, 1.4, 9)
